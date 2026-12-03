@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import React, { useMemo, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   MapPin,
@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import ToastContainer from '../components/common/ToastContainer';
+import DashboardLiveWallpaper from '../components/dashboard/DashboardLiveWallpaper';
+import { useDashboardMotion } from '../hooks/useDashboardMotion';
 
 export default function DashboardLayout() {
   const {
@@ -35,6 +37,10 @@ export default function DashboardLayout() {
     markAllNotificationsRead,
   } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
+  const mainRef = useRef(null);
+
+  useDashboardMotion(mainRef, location.pathname);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -100,7 +106,9 @@ export default function DashboardLayout() {
   const primaryLocation = farms[0]?.location || 'Ludhiana, Punjab';
 
   return (
-    <div className="min-h-screen bg-[#e7ebe8] text-[#10291a] flex">
+    <div className="min-h-screen bg-[#e7ebe8] text-[#10291a] flex relative">
+      {/* Section-specific live animated botanical/telemetry wallpaper */}
+      <DashboardLiveWallpaper pathname={location.pathname} />
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
@@ -197,9 +205,9 @@ export default function DashboardLayout() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col relative z-10">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 h-16 bg-[#f6f8f4]/90 backdrop-blur-md border-b border-[#10291a]/10 px-4 lg:px-7 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-16 bg-[#f6f8f4]/80 backdrop-blur-md border-b border-[#10291a]/10 px-4 lg:px-7 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <button
               type="button"
@@ -415,9 +423,11 @@ export default function DashboardLayout() {
           </div>
         )}
 
-        {/* Active Page Outlet */}
-        <main className="flex-1 p-4 lg:p-7 max-w-[1440px] w-full mx-auto">
-          <Outlet />
+        {/* Active Page Outlet with route transition + scroll-reveal stage */}
+        <main ref={mainRef} className="flex-1 p-4 lg:p-7 max-w-[1440px] w-full mx-auto">
+          <div key={location.pathname} className="dash-page-stage">
+            <Outlet />
+          </div>
         </main>
       </div>
 

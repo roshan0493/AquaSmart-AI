@@ -1279,3 +1279,229 @@
     opacity: 1;
   }
 }
+
+/* ---------------- EXPERIENCE B: DASHBOARD LIVE WALLPAPERS & MOTION ---------------- */
+
+.dash-page-stage {
+  animation: dashPageEnter 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes dashPageEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.988);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: none;
+  }
+}
+
+.dash-reveal {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(0.986);
+  filter: blur(4px);
+  transition:
+    opacity 0.62s cubic-bezier(0.22, 1, 0.36, 1) var(--dash-delay, 0ms),
+    transform 0.68s cubic-bezier(0.22, 1, 0.36, 1) var(--dash-delay, 0ms),
+    filter 0.56s cubic-bezier(0.22, 1, 0.36, 1) var(--dash-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+.dash-reveal.dash-in {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: none;
+}
+
+.dash-tilt-card {
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.28s ease,
+    box-shadow 0.28s ease;
+  will-change: transform;
+}
+
+.dash-tilt-card:hover {
+  box-shadow: 0 14px 32px rgba(16, 41, 26, 0.08);
+}
+
+.dash-wp-layer {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: dashKenBurns 28s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+@keyframes dashKenBurns {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(-1.5%, -1%, 0) scale(1.06);
+  }
+}
+
+.dash-float-orb {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(198, 243, 92, 0.85), rgba(8, 127, 91, 0.25));
+  animation: dashFloatUp 12s linear infinite;
+  will-change: transform, opacity;
+}
+
+.dash-float-leaf {
+  border-radius: 70% 10% 70% 10%;
+  background: linear-gradient(135deg, rgba(198, 243, 92, 0.75), rgba(8, 127, 91, 0.55));
+}
+
+@keyframes dashFloatUp {
+  0% {
+    transform: translate3d(0, 10vh, 0) rotate(0deg) scale(0.7);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(28px, -95vh, 0) rotate(140deg) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.dash-contour-drift {
+  animation: dashContourShift 20s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes dashContourShift {
+  from {
+    transform: translate3d(-2%, 0, 0);
+  }
+  to {
+    transform: translate3d(2%, -2%, 0);
+  }
+}
+
+.dash-soil-wave {
+  position: absolute;
+  left: -10%;
+  width: 220%;
+  height: 100%;
+  border-radius: 44%;
+  will-change: transform;
+}
+
+.dash-soil-wave-a {
+  top: 28%;
+  background: linear-gradient(180deg, rgba(8, 127, 91, 0.28), rgba(18, 61, 42, 0.08));
+  animation: dashWaveSlide 16s linear infinite;
+}
+
+.dash-soil-wave-b {
+  top: 44%;
+  background: linear-gradient(180deg, rgba(198, 243, 92, 0.26), rgba(8, 127, 91, 0.06));
+  animation: dashWaveSlide 22s linear infinite reverse;
+}
+
+@keyframes dashWaveSlide {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-45%, 0, 0);
+  }
+}
+
+.dash-ripple {
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  margin-left: -110px;
+  margin-top: -110px;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(8, 127, 91, 0.35);
+  animation: dashRipplePulse 6.5s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes dashRipplePulse {
+  0% {
+    transform: scale(0.2);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+.dash-rain-streak {
+  position: absolute;
+  top: -15%;
+  width: 1.5px;
+  height: 90px;
+  background: linear-gradient(180deg, transparent, rgba(8, 127, 91, 0.35), transparent);
+  animation: dashRainFall 2.2s linear infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes dashRainFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(12deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  85% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(-48px, 115vh, 0) rotate(12deg);
+    opacity: 0;
+  }
+}
+
+.dash-hydro-grid {
+  background-image:
+    linear-gradient(to right, rgba(8, 127, 91, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(8, 127, 91, 0.12) 1px, transparent 1px);
+  background-size: 48px 48px;
+  animation: dashGridDrift 24s linear infinite;
+  will-change: transform;
+}
+
+@keyframes dashGridDrift {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(48px, 48px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-page-stage,
+  .dash-reveal,
+  .dash-wp-layer,
+  .dash-float-orb,
+  .dash-contour-drift,
+  .dash-soil-wave,
+  .dash-ripple,
+  .dash-rain-streak,
+  .dash-hydro-grid {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}
