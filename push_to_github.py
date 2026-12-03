@@ -242,18 +242,19 @@ def main():
         ensure_git_identity(user_info, owner)
         log("GITHUB", LIME, f"Authenticated as @{owner} (incremental update mode)")
 
+    recover_incomplete_git_ops()
+
     # Check working tree status so unchanged files are NOT re-uploaded
     status_res = run_git(["status", "--porcelain"], capture=True)
     changes = [line for line in status_res.stdout.splitlines() if line.strip()]
 
     if not changes:
         log("GIT", YELLOW, "No modified or new files detected.")
-        # Check if local branch has unpushed commits
-        ahead_res = run_git(["status", "-sb"], capture=True, check=False)
-        if "ahead" in ahead_res.stdout:
+        if has_unpushed_commits(DEFAULT_BRANCH):
             log("PUSH", CYAN, "Pushing unpushed local commits to GitHub...")
-            run_git(["push", "-u", "origin", DEFAULT_BRANCH])
-            log("DONE", LIME, "Successfully pushed pending commits to GitHub!")
+            push_branch_with_sync(DEFAULT_BRANCH)
+            final_url = get_origin_url().removesuffix(".git")
+            print(f"\n{LIME}{BOLD}  SUCCESS! Pending commits pushed to: {WHITE}{final_url}{RESET}\n")
         else:
             log("DONE", LIME, "Repository is already up to date on GitHub. Nothing to upload.")
         return
@@ -280,15 +281,125 @@ def main():
     run_git(["commit", "-m", commit_msg])
 
     log("PUSH", CYAN, f"Pushing incremental delta to origin/{DEFAULT_BRANCH}...")
-    push_proc = run_git(["push", "-u", "origin", DEFAULT_BRANCH], check=False)
-    if push_proc.returncode != 0:
-        log("WARN", YELLOW, "Push rejected (remote may have initial commits or expired auth). Trying rebase/re-auth...")
-        ensure_authenticated_user(force_browser_prompt=True)
-        run_git(["pull", "--rebase", "origin", DEFAULT_BRANCH], check=False)
-        run_git(["push", "-u", "origin", DEFAULT_BRANCH])
+    push_branch_with_sync(DEFAULT_BRANCH)
 
     final_url = get_origin_url().removesuffix(".git")
     print(f"\n{LIME}{BOLD}  SUCCESS! Project changes pushed to: {WHITE}{final_url}{RESET}\n")
+
+
+def recover_incomplete_git_ops():
+    """Abort any interrupted rebase or merge left behind by an earlier failed sync."""
+    git_dir = os.path.join(ROOT_DIR, ".git")
+    if os.path.exists(os.path.join(git_dir, "rebase-merge")) or os.path.exists(
+        os.path.join(git_dir, "rebase-apply")
+    ):
+        log("GIT", YELLOW, "Recovering from an interrupted rebase...")
+        run_git(["rebase", "--abort"], capture=True, check=False)
+    if os.path.exists(os.path.join(git_dir, "MERGE_HEAD")):
+        log("GIT", YELLOW, "Recovering from an interrupted merge...")
+        run_git(["merge", "--abort"], capture=True, check=False)
+
+
+def _fetch_remote_branch(branch: str):
+    """Fetch origin/<branch>, refreshing browser auth if GitHub rejects credentials."""
+    fetch_proc = run_git(["fetch", "origin", branch], capture=True, check=False)
+    if fetch_proc.returncode == 0:
+        return
+    err_text = (fetch_proc.stderr or "") + "\n" + (fetch_proc.stdout or "")
+    if "couldn't find remote ref" in err_text.lower() or "does not appear to be a git repository" in err_text.lower():
+        return
+    if any(tok in err_text for tok in ("401", "403", "Authentication failed", "Logon failed", "could not read Username")):
+        log("GITHUB", YELLOW, "GitHub credentials expired — launching browser login...")
+        ensure_authenticated_user(force_browser_prompt=True)
+        run_git(["fetch", "origin", branch], capture=True, check=False)
+
+
+def has_unpushed_commits(branch: str) -> bool:
+    """Return True if local HEAD has commits not yet on origin/<branch>."""
+    if run_git(["rev-parse", "--verify", "HEAD"], capture=True, check=False).returncode != 0:
+        return False
+    _fetch_remote_branch(branch)
+    if run_git(["rev-parse", "--verify", f"origin/{branch}"], capture=True, check=False).returncode != 0:
+        return True
+    ahead = run_git(["rev-list", "--count", f"origin/{branch}..HEAD"], capture=True, check=False)
+    return int((ahead.stdout or "0").strip() or "0") > 0
+
+
+def _resolve_merge_keeping_ours():
+    """Complete a conflicted merge by keeping local project files on unmerged paths."""
+    unmerged = run_git(["diff", "--name-only", "--diff-filter=U"], capture=True, check=False)
+    for rel_path in [p.strip() for p in (unmerged.stdout or "").splitlines() if p.strip()]:
+        in_head = run_git(["cat-file", "-e", f"HEAD:{rel_path}"], capture=True, check=False)
+        if in_head.returncode == 0:
+            run_git(["checkout", "--ours", "--", rel_path], capture=True, check=False)
+            run_git(["add", "--", rel_path], capture=True, check=False)
+        else:
+            run_git(["rm", "-f", "--", rel_path], capture=True, check=False)
+    commit_res = run_git(["commit", "--no-edit"], capture=True, check=False)
+    if commit_res.returncode != 0:
+        run_git(["merge", "--abort"], capture=True, check=False)
+        raise RuntimeError(
+            f"Could not auto-reconcile remote changes cleanly:\n{commit_res.stderr or commit_res.stdout}"
+        )
+
+
+def sync_with_remote(branch: str):
+    """Fetch origin/<branch> and rebase or merge remote commits cleanly before pushing."""
+    _fetch_remote_branch(branch)
+    if run_git(["rev-parse", "--verify", f"origin/{branch}"], capture=True, check=False).returncode != 0:
+        return
+
+    behind_proc = run_git(["rev-list", "--count", f"HEAD..origin/{branch}"], capture=True, check=False)
+    behind_count = int((behind_proc.stdout or "0").strip() or "0")
+    if behind_count == 0:
+        return
+
+    log("SYNC", YELLOW, f"Remote origin/{branch} is ahead by {behind_count} commit(s). Reconciling before push...")
+    common_base = run_git(["merge-base", "HEAD", f"origin/{branch}"], capture=True, check=False)
+
+    if common_base.returncode == 0:
+        rebase_proc = run_git(["pull", "--rebase", "--autostash", "origin", branch], capture=True, check=False)
+        if rebase_proc.returncode == 0:
+            log("SYNC", LIME, "Rebased local commits cleanly onto latest GitHub branch.")
+            return
+        run_git(["rebase", "--abort"], capture=True, check=False)
+        merge_proc = run_git(["merge", f"origin/{branch}", "--no-edit", "-X", "ours"], capture=True, check=False)
+    else:
+        merge_proc = run_git(
+            ["merge", f"origin/{branch}", "--allow-unrelated-histories", "--no-edit", "-X", "ours"],
+            capture=True,
+            check=False,
+        )
+
+    if merge_proc.returncode != 0:
+        _resolve_merge_keeping_ours()
+    log("SYNC", LIME, "Synced with remote GitHub history (local project changes preserved).")
+
+
+def push_branch_with_sync(branch: str):
+    """Sync with remote and push <branch>, retrying once if GitHub moved or auth expired."""
+    sync_with_remote(branch)
+    push_proc = run_git(["push", "-u", "origin", branch], capture=True, check=False)
+    if push_proc.returncode == 0:
+        if push_proc.stderr:
+            print(push_proc.stderr.strip())
+        return
+
+    err_text = (push_proc.stderr or "") + "\n" + (push_proc.stdout or "")
+    if any(tok in err_text for tok in ("401", "403", "Authentication failed", "Permission", "Logon failed", "could not read Username")):
+        log("WARN", YELLOW, "GitHub authorization required — opening browser login...")
+        ensure_authenticated_user(force_browser_prompt=True)
+
+    if "fetch first" in err_text.lower() or "non-fast-forward" in err_text.lower() or "rejected" in err_text.lower():
+        sync_with_remote(branch)
+
+    retry_proc = run_git(["push", "-u", "origin", branch], capture=True, check=False)
+    if retry_proc.returncode != 0:
+        raise RuntimeError(
+            f"Git push failed after syncing with remote:\n{(retry_proc.stderr or retry_proc.stdout).strip()}"
+        )
+    if retry_proc.stderr:
+        print(retry_proc.stderr.strip())
 
 
 if __name__ == "__main__":
