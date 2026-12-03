@@ -24,7 +24,7 @@ async function withFallback(forceDemo, apiCall, demoCall) {
 
 export const healthService = {
   check: async () => {
-    const res = await apiClient.get('/health');
+    const res = await apiClient.get('/health', { timeout: 3000 });
     return res.data;
   },
 };
@@ -192,6 +192,41 @@ export const farmService = {
         return { deleted: true, id };
       }
     ),
+  syncTelemetry: (id, forceDemo = false) =>
+    withFallback(
+      forceDemo,
+      async () => (await apiClient.post(`/farms/${id}/sync-telemetry`)).data,
+      () => ({ farm: demoStore.farms.find((f) => f.id === Number(id)) || null })
+    ),
+};
+
+export const geoService = {
+  suggest: (q, forceDemo = false) =>
+    withFallback(
+      forceDemo,
+      async () => (await apiClient.get('/geo/suggest', { params: { q } })).data,
+      () => ({ suggestions: [] })
+    ),
+  lookup: (location, forceDemo = false) =>
+    withFallback(
+      forceDemo,
+      async () =>
+        (await apiClient.get('/geo/lookup', { params: { location } })).data,
+      () => ({
+        location: {
+          resolved_location: location,
+          latitude: 30.901,
+          longitude: 75.8573,
+          geocode_source: 'Demo Fallback',
+        },
+        soil: {
+          soil_type: 'Alluvial Loam',
+          soil_source: 'Demo Fallback',
+        },
+        drought_monitor: null,
+        live_soil: null,
+      })
+    ),
 };
 
 export const cropService = {
@@ -251,19 +286,27 @@ export const cropService = {
 };
 
 export const soilService = {
-  getReadings: (farmId = null, forceDemo = false) =>
-    withFallback(
+  getReadings: (farmIdOrOpts = null, forceDemo = false) => {
+    const opts =
+      farmIdOrOpts && typeof farmIdOrOpts === 'object'
+        ? farmIdOrOpts
+        : { farmId: farmIdOrOpts };
+    const params = {};
+    if (opts.location) params.location = opts.location;
+    else if (opts.farmId) params.farm_id = opts.farmId;
+
+    return withFallback(
       forceDemo,
-      async () =>
-        (await apiClient.get('/soil/readings', { params: farmId ? { farm_id: farmId } : {} })).data,
+      async () => (await apiClient.get('/soil/readings', { params })).data,
       () => {
         const filtered = demoStore.soilReadings.filter(
-          (r) => !farmId || r.farm_id === Number(farmId)
+          (r) => !opts.farmId || r.farm_id === Number(opts.farmId)
         );
         const sliced = filtered.slice(-24);
         return { latest: sliced[sliced.length - 1] || null, readings: sliced };
       }
-    ),
+    );
+  },
   simulateReading: (farmId, forceDemo = false) =>
     withFallback(
       forceDemo,
@@ -376,13 +419,21 @@ export const irrigationService = {
 };
 
 export const weatherService = {
-  getWeather: (farmId = null, forceDemo = false) =>
-    withFallback(
+  getWeather: (farmIdOrOpts = null, forceDemo = false) => {
+    const opts =
+      farmIdOrOpts && typeof farmIdOrOpts === 'object'
+        ? farmIdOrOpts
+        : { farmId: farmIdOrOpts };
+    const params = {};
+    if (opts.location) params.location = opts.location;
+    else if (opts.farmId) params.farm_id = opts.farmId;
+
+    return withFallback(
       forceDemo,
-      async () =>
-        (await apiClient.get('/weather', { params: farmId ? { farm_id: farmId } : {} })).data,
-      () => ({ weather: getDemoWeather(farmId) })
-    ),
+      async () => (await apiClient.get('/weather', { params })).data,
+      () => ({ weather: getDemoWeather(opts.farmId) })
+    );
+  },
 };
 
 export const analyticsService = {

@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -6,6 +7,10 @@ import requests
 from flask import current_app
 from app.extensions import db
 from app.models.weather import WeatherData
+from app.services.geo_soil_service import (
+    fetch_india_drought_monitor_cdi,
+    fetch_nasa_power_soil_wetness,
+)
 
 
 _WEATHER_CACHE: dict[tuple[float, float], tuple[float, dict]] = {}
@@ -255,6 +260,41 @@ def _fetch_openweathermap(lat: float, lon: float, location_name: str, api_url: s
     }
 
 
+def _fetch_station_observation(lat: float, lon: float) -> dict | None:
+    """
+    Fetches real-time ground weather station / METAR observation via wttr.in
+    so current temperature, humidity, wind, and sky condition match live station reports
+    (aligned with Google Weather station observations).
+    """
+    try:
+        resp = requests.get(
+            f"https://wttr.in/{lat:.3f},{lon:.3f}?format=j1",
+            headers={"User-Agent": "curl/8.0"},
+            timeout=3.8,
+        )
+        if resp.status_code == 200:
+            curr_list = resp.json().get("current_condition") or []
+            if curr_list:
+                c = curr_list[0]
+                temp_c = float(c["temp_C"])
+                feels_c = float(c.get("FeelsLikeC", temp_c))
+                humidity = float(c["humidity"])
+                wind_kmh = float(c.get("windspeedKmph", 0.0))
+                desc = (c.get("weatherDesc") or [{}])[0].get("value", "")
+                obs_time = c.get("localObsDateTime") or c.get("observation_time")
+                return {
+                    "temperature_c": round(temp_c, 1),
+                    "feels_like_c": round(feels_c, 1),
+                    "humidity_pct": round(humidity, 1),
+                    "wind_speed_kmh": round(wind_kmh, 1),
+                    "condition": desc or None,
+                    "observation_time": obs_time,
+                }
+    except Exception:
+        pass
+    return None
+
+
 def get_weather_for_farm(
     lat: float,
     lon: float,
@@ -263,7 +303,7 @@ def get_weather_for_farm(
     persist: bool = False,
 ) -> dict:
     key = (round(lat, 3), round(lon, 3))
-    ttl = current_app.config.get("WEATHER_CACHE_TTL_SECONDS", 600)
+    ttl = current_app.config.get("WEATHER_CACHE_TTL_SECONDS", 180)
     now_mono = time.monotonic()
 
     cached = _WEATHER_CACHE.get(key)
@@ -273,32 +313,92 @@ def get_weather_for_farm(
     provider = current_app.config.get("WEATHER_PROVIDER", "open-meteo")
     api_url = current_app.config.get("WEATHER_API_URL", "")
     api_key = current_app.config.get("WEATHER_API_KEY", "")
-    timeout = current_app.config.get("WEATHER_TIMEOUT_SECONDS", 4.0)
+    timeout = current_app.config.get("WEATHER_TIMEOUT_SECONDS", 7.5)
     demo_mode = current_app.config.get("DEMO_MODE", True)
 
     result = None
     if provider != "simulated":
-        try:
-            if provider == "openweathermap":
-                result = _fetch_openweathermap(lat, lon, location_name, api_url, api_key, timeout)
-            elif provider in ("open-meteo", ""):
-                result = _fetch_open_meteo(
+        # Fetch Open-Meteo forecast, live METAR ground-station observation, IDM CDI, and NASA POWER in parallel
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_om = (
+                pool.submit(
+                    _fetch_openweathermap, lat, lon, location_name, api_url, api_key, timeout
+                )
+                if provider == "openweathermap"
+                else pool.submit(
+                    _fetch_open_meteo,
                     lat,
                     lon,
                     location_name,
                     api_url or "https://api.open-meteo.com/v1/forecast",
                     timeout,
                 )
-        except Exception:
-            result = None
+            )
+            f_station = (
+                pool.submit(_fetch_station_observation, lat, lon)
+                if not current_app.config.get("TESTING")
+                else None
+            )
+            f_idm = (
+                pool.submit(fetch_india_drought_monitor_cdi, lat, lon)
+                if not current_app.config.get("TESTING")
+                else None
+            )
+            f_nasa = (
+                pool.submit(fetch_nasa_power_soil_wetness, lat, lon)
+                if not current_app.config.get("TESTING")
+                else None
+            )
 
-    if result is None:
-        if demo_mode or provider == "simulated":
-            result = _simulated_weather(lat, lon, location_name)
-        else:
-            # Strict non-demo fallback if external weather fails: still explicitly mark unavailable/demo
-            result = _simulated_weather(lat, lon, location_name)
-            result["source_label"] = "Fallback Simulated Weather (External API Unavailable)"
+            try:
+                result = f_om.result(timeout=timeout + 1.0)
+            except Exception:
+                result = None
+
+            if result is None:
+                if demo_mode or provider == "simulated":
+                    result = _simulated_weather(lat, lon, location_name)
+                else:
+                    result = _simulated_weather(lat, lon, location_name)
+                    result["source_label"] = "Fallback Simulated Weather (External API Unavailable)"
+
+            if f_station is not None:
+                try:
+                    station = f_station.result(timeout=4.5)
+                    if station:
+                        result["current"]["temperature_c"] = station["temperature_c"]
+                        result["current"]["feels_like_c"] = station["feels_like_c"]
+                        result["current"]["humidity_pct"] = station["humidity_pct"]
+                        result["current"]["wind_speed_kmh"] = station["wind_speed_kmh"]
+                        if station["condition"]:
+                            result["current"]["condition"] = station["condition"]
+                        if station["observation_time"]:
+                            result["current"]["observation_time"] = station["observation_time"]
+                        result["source_label"] = "Live Ground Station + Open-Meteo Forecast"
+                        result["irrigation_advisory"] = _build_advisory(
+                            result["current"]["rain_probability_pct"],
+                            station["temperature_c"],
+                        )
+                except Exception:
+                    pass
+
+            if f_idm is not None:
+                try:
+                    idm = f_idm.result(timeout=6.5)
+                    if idm:
+                        result["drought_monitor"] = idm
+                except Exception:
+                    pass
+
+            if f_nasa is not None:
+                try:
+                    nasa = f_nasa.result(timeout=6.5)
+                    if nasa:
+                        result["satellite_soil"] = nasa
+                except Exception:
+                    pass
+    else:
+        result = _simulated_weather(lat, lon, location_name)
 
     _WEATHER_CACHE[key] = (now_mono, result)
 

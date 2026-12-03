@@ -129,9 +129,9 @@ def ingest_sensor_reading(payload: dict) -> SensorReading:
             )
 
         reading_source = str(payload.get("reading_source", "sensor")).strip() or "sensor"
-        if reading_source not in ("sensor", "demo_simulated"):
+        if reading_source not in ("sensor", "demo_simulated", "open_meteo_soil_live", "nasa_power_satellite"):
             raise ApiError(
-                "reading_source must be 'sensor' or 'demo_simulated'.",
+                "reading_source must be 'sensor', 'demo_simulated', 'open_meteo_soil_live', or 'nasa_power_satellite'.",
                 400,
                 "VALIDATION_ERROR",
             )

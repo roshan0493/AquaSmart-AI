@@ -35,8 +35,12 @@ class Config:
         "WEATHER_API_URL", "https://api.open-meteo.com/v1/forecast"
     ).strip()
     WEATHER_PROVIDER = os.getenv("WEATHER_PROVIDER", "open-meteo").strip().lower()
-    WEATHER_CACHE_TTL_SECONDS = int(os.getenv("WEATHER_CACHE_TTL_SECONDS", "600"))
-    WEATHER_TIMEOUT_SECONDS = float(os.getenv("WEATHER_TIMEOUT_SECONDS", "4.0"))
+    WEATHER_CACHE_TTL_SECONDS = int(os.getenv("WEATHER_CACHE_TTL_SECONDS", "180"))
+    WEATHER_TIMEOUT_SECONDS = float(os.getenv("WEATHER_TIMEOUT_SECONDS", "7.5"))
+
+    # Optional Indian govt portal credentials (IMD / Bhuvan / NISAR)
+    IMD_API_KEY = os.getenv("IMD_API_KEY", "").strip()
+    BHUVAN_API_KEY = os.getenv("BHUVAN_API_KEY", "").strip()
 
     TRADITIONAL_WATER_BASELINE_FACTOR = float(
         os.getenv("TRADITIONAL_WATER_BASELINE_FACTOR", "1.25")
@@ -62,10 +66,19 @@ class Config:
     # Soil-type water retention & duration adjustment factors (documented rule modifiers)
     SOIL_TYPE_RULES = {
         "Alluvial Loam": {"duration_factor": 1.0, "preferred_hour": "05:30"},
+        "Loam": {"duration_factor": 1.0, "preferred_hour": "05:30"},
+        "Clay": {"duration_factor": 0.85, "preferred_hour": "05:00"},
         "Clay Loam": {"duration_factor": 0.9, "preferred_hour": "05:00"},
         "Red Sandy Loam": {"duration_factor": 1.15, "preferred_hour": "06:00"},
+        "Sandy Loam": {"duration_factor": 1.15, "preferred_hour": "06:00"},
+        "Sandy Soil": {"duration_factor": 1.25, "preferred_hour": "06:00"},
+        "Desert Sandy Loam": {"duration_factor": 1.25, "preferred_hour": "06:00"},
         "Black Cotton Soil": {"duration_factor": 0.85, "preferred_hour": "05:30"},
         "Silty Loam": {"duration_factor": 1.0, "preferred_hour": "05:45"},
+        "Silty Clay Loam": {"duration_factor": 0.9, "preferred_hour": "05:15"},
+        "Sandy Clay Loam": {"duration_factor": 1.05, "preferred_hour": "05:45"},
+        "Laterite Clay Loam": {"duration_factor": 0.95, "preferred_hour": "05:30"},
+        "Mountain Silty Loam": {"duration_factor": 1.0, "preferred_hour": "06:00"},
     }
 
 

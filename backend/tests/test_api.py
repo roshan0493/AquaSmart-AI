@@ -39,11 +39,11 @@ def test_farm_crud_and_validation(client):
             "name": "Malwa Plot B",
             "location": "Moga, Punjab",
             "size_acres": 11.5,
-            "soil_type": "Alluvial Loam",
             "crop_name": "Wheat",
         },
     )
     assert created.status_code == 201
+    assert created.get_json()["farm"]["soil_type"]
     fid = created.get_json()["farm"]["id"]
 
     upd = client.put(f"/api/farms/{fid}", json={"size_acres": 14.0})

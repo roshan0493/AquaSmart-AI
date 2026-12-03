@@ -21,35 +21,44 @@ import { soilService } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { DataSourceTag, LoadingCard } from '../../components/common/DataBadge';
 import MoistureGauge from '../../components/charts/MoistureGauge';
+import IndiaLocationSearch from '../../components/common/IndiaLocationSearch';
 
 export default function SoilMonitoringPage() {
   const { forceDemo, farms, t, formatTemp, addToast } = useApp();
-  const [farmId, setFarmId] = useState('');
+  const [farmId, setFarmId] = useState(() => (farms.length > 0 ? String(farms[0].id) : ''));
+  const [customLocation, setCustomLocation] = useState('');
   const [selectedCrop, setSelectedCrop] = useState('All');
   const [latest, setLatest] = useState(null);
   const [readings, setReadings] = useState([]);
+  const [farmContext, setFarmContext] = useState(null);
   const [isDemoRes, setIsDemoRes] = useState(false);
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
 
   useEffect(() => {
-    if (!farmId && farms.length > 0) {
+    if (!farmId && !customLocation && farms.length > 0) {
       setFarmId(String(farms[0].id));
     }
-  }, [farms, farmId]);
+  }, [farms, farmId, customLocation]);
 
   const loadReadings = useCallback(async () => {
-    if (!farmId) return;
+    if (!customLocation && !farmId) return;
     setLoading(true);
     try {
-      const res = await soilService.getReadings(Number(farmId), forceDemo);
+      const opts = customLocation
+        ? { location: customLocation }
+        : { farmId: Number(farmId) };
+      const res = await soilService.getReadings(opts, forceDemo);
       setLatest(res.latest || null);
       setReadings(res.readings || []);
+      setFarmContext(res.farm_context || null);
       setIsDemoRes(Boolean(res.isDemo));
+    } catch {
+      addToast(`Could not load soil data for "${customLocation}".`, 'error');
     } finally {
       setLoading(false);
     }
-  }, [farmId, forceDemo]);
+  }, [customLocation, farmId, forceDemo, addToast]);
 
   useEffect(() => {
     loadReadings();
@@ -104,12 +113,22 @@ export default function SoilMonitoringPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <IndiaLocationSearch
+            activeLocation={customLocation}
+            onSelectLocation={(loc) => setCustomLocation(loc)}
+            onClear={() => setCustomLocation('')}
+          />
+
           <select
-            value={farmId}
-            onChange={(e) => setFarmId(e.target.value)}
+            value={customLocation ? '' : farmId}
+            onChange={(e) => {
+              setCustomLocation('');
+              setFarmId(e.target.value);
+            }}
             aria-label="Select farm"
             className="px-3.5 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
           >
+            {customLocation && <option value="">Viewing: {customLocation}</option>}
             {farms.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name} ({f.crop_name})
@@ -133,8 +152,9 @@ export default function SoilMonitoringPage() {
 
           <button
             type="button"
-            disabled={simulating}
+            disabled={simulating || Boolean(customLocation)}
             onClick={handleSimulate}
+            title={customLocation ? 'Select a saved farm to simulate a sensor sample' : undefined}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#123d2a] text-[#c6f35c] text-sm font-medium hover:bg-[#087f5b] hover:text-white transition-colors cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-4 h-4 ${simulating ? 'animate-spin' : ''}`} />
@@ -142,6 +162,38 @@ export default function SoilMonitoringPage() {
           </button>
         </div>
       </div>
+
+      {/* Location-Grounded Satellite & Soil Intelligence Bar */}
+      {farmContext && (
+        <div className="rounded-2xl bg-white border border-[#10291a]/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold text-[#10291a]">
+              {farmContext.location} ({Number(farmContext.latitude).toFixed(3)}°,{' '}
+              {Number(farmContext.longitude).toFixed(3)}°)
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-[#e5eee6] text-[#123d2a] font-medium">
+              Soil: {farmContext.soil_type}
+              {farmContext.soil_source ? ` · ${farmContext.soil_source}` : ''}
+            </span>
+            {farmContext.satellite_soil && (
+              <span className="px-2.5 py-1 rounded-lg bg-[#f6f8f4] border border-[#10291a]/10 text-[#2c4434]">
+                NASA Satellite Root Wetness: {farmContext.satellite_soil.root_zone_wetness_pct}%
+              </span>
+            )}
+            {farmContext.drought_monitor && (
+              <span className="px-2.5 py-1 rounded-lg bg-[#c6f35c]/45 text-[#10291a] font-medium">
+                India Drought Monitor: {farmContext.drought_monitor.drought_category} (CDI{' '}
+                {farmContext.drought_monitor.cdi_value})
+              </span>
+            )}
+          </div>
+          {latest?.reading_source && (
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[#7a897f]">
+              Feed: {latest.reading_source}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Gauge + Live Sensor Metrics */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

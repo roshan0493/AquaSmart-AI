@@ -21,6 +21,14 @@ class Farm(db.Model):
     area = db.Column(db.Float, nullable=False)
     area_unit = db.Column(db.String(24), nullable=False, default="acres")
     soil_type = db.Column(db.String(80), nullable=False)
+    soil_source = db.Column(db.String(120), nullable=True)
+    clay_pct = db.Column(db.Float, nullable=True)
+    sand_pct = db.Column(db.Float, nullable=True)
+    silt_pct = db.Column(db.Float, nullable=True)
+    soc_g_kg = db.Column(db.Float, nullable=True)
+    drought_index = db.Column(db.Float, nullable=True)
+    drought_status = db.Column(db.String(80), nullable=True)
+    geocode_source = db.Column(db.String(80), nullable=True)
     primary_crop_name = db.Column(db.String(80), nullable=False, default="Wheat")
     description = db.Column(db.Text, nullable=False, default="")
     latitude = db.Column(db.Float, nullable=False, default=30.9010)
@@ -69,7 +77,6 @@ class Farm(db.Model):
             "id": self.id,
             "user_id": self.user_id,
             "farmer_name": self.owner.name if self.owner else None,
-            # Canonical & frontend-compatible aliases
             "farm_name": self.farm_name,
             "name": self.farm_name,
             "location": self.location,
@@ -77,6 +84,14 @@ class Farm(db.Model):
             "area_unit": self.area_unit,
             "size_acres": self.area,
             "soil_type": self.soil_type,
+            "soil_source": self.soil_source,
+            "clay_pct": self.clay_pct,
+            "sand_pct": self.sand_pct,
+            "silt_pct": self.silt_pct,
+            "soc_g_kg": self.soc_g_kg,
+            "drought_index": self.drought_index,
+            "drought_status": self.drought_status,
+            "geocode_source": self.geocode_source,
             "crop_name": self.primary_crop_name,
             "primary_crop_name": self.primary_crop_name,
             "description": self.description,

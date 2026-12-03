@@ -1,18 +1,20 @@
 import React, { useState } from 'react';
-import { MapPin, Plus, Edit2, Trash2, Eye, Sprout, Layers } from 'lucide-react';
-import { farmService } from '../../services/api';
+import {
+  MapPin,
+  Plus,
+  Edit2,
+  Trash2,
+  Eye,
+  Sprout,
+  Layers,
+  Globe,
+  RefreshCw,
+} from 'lucide-react';
+import { farmService, geoService } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { DataSourceTag, EmptyState } from '../../components/common/DataBadge';
 import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
-
-const SOIL_TYPES = [
-  'Alluvial Loam',
-  'Clay Loam',
-  'Red Sandy Loam',
-  'Black Cotton Soil',
-  'Silty Loam',
-];
 
 const CROPS = ['Wheat', 'Rice', 'Tomato', 'Cotton', 'Maize'];
 
@@ -24,13 +26,15 @@ export default function FarmsPage() {
   const [editingFarm, setEditingFarm] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [syncingId, setSyncingId] = useState(null);
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [geoPreview, setGeoPreview] = useState(null);
   const [error, setError] = useState('');
 
   const [form, setForm] = useState({
     name: '',
     location: '',
     size_acres: '',
-    soil_type: SOIL_TYPES[0],
     crop_name: CROPS[0],
     description: '',
   });
@@ -38,11 +42,11 @@ export default function FarmsPage() {
   const openCreate = () => {
     setEditingFarm(null);
     setError('');
+    setGeoPreview(null);
     setForm({
       name: '',
       location: '',
       size_acres: '10',
-      soil_type: SOIL_TYPES[0],
       crop_name: CROPS[0],
       description: '',
     });
@@ -52,15 +56,59 @@ export default function FarmsPage() {
   const openEdit = (f) => {
     setEditingFarm(f);
     setError('');
+    setGeoPreview({
+      location: {
+        resolved_location: f.location,
+        latitude: f.latitude,
+        longitude: f.longitude,
+        geocode_source: f.geocode_source,
+      },
+      soil: {
+        soil_type: f.soil_type,
+        soil_source: f.soil_source,
+        clay_pct: f.clay_pct,
+        sand_pct: f.sand_pct,
+        silt_pct: f.silt_pct,
+      },
+      drought_monitor: f.drought_status
+        ? { drought_category: f.drought_status, cdi_value: f.drought_index }
+        : null,
+    });
     setForm({
       name: f.name,
       location: f.location,
       size_acres: String(f.size_acres),
-      soil_type: f.soil_type,
       crop_name: f.crop_name,
       description: f.description || '',
     });
     setModalOpen(true);
+  };
+
+  const handleLookupLocation = async (locOverride = null) => {
+    const loc = (locOverride ?? form.location).trim();
+    if (loc.length < 3) return;
+    setGeoLoading(true);
+    try {
+      const res = await geoService.lookup(loc, forceDemo);
+      setGeoPreview(res);
+    } catch {
+      // Backend will still resolve location on save if preview fails
+    } finally {
+      setGeoLoading(false);
+    }
+  };
+
+  const handleSyncFarm = async (farm) => {
+    setSyncingId(farm.id);
+    try {
+      await farmService.syncTelemetry(farm.id, forceDemo);
+      await refreshFarms();
+      addToast(`Synced live soil & weather data for ${farm.location}.`);
+    } catch {
+      addToast('Failed to sync live location data.', 'error');
+    } finally {
+      setSyncingId(null);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -71,13 +119,19 @@ export default function FarmsPage() {
     }
     setSaving(true);
     try {
-      const payload = { ...form, size_acres: Number(form.size_acres) };
+      const payload = {
+        name: form.name.trim(),
+        location: form.location.trim(),
+        size_acres: Number(form.size_acres),
+        crop_name: form.crop_name,
+        description: form.description,
+      };
       if (editingFarm) {
         await farmService.update(editingFarm.id, payload, forceDemo);
-        addToast(`Updated farm "${form.name}".`);
+        addToast(`Updated farm "${form.name}" with location-based soil & telemetry.`);
       } else {
         await farmService.create(payload, forceDemo);
-        addToast(`Added farm "${form.name}".`);
+        addToast(`Added farm "${form.name}" — soil type & telemetry auto-fetched for ${form.location}.`);
       }
       setModalOpen(false);
       await refreshFarms();
@@ -129,7 +183,7 @@ export default function FarmsPage() {
         <EmptyState
           icon={MapPin}
           title="No farms registered yet"
-          description="Add your first agricultural plot to attach soil sensors and schedule irrigation."
+          description="Add your first agricultural plot to auto-detect soil type, drought status, and live telemetry."
           action={
             <button
               type="button"
@@ -154,6 +208,11 @@ export default function FarmsPage() {
                     <p className="text-xs text-[#7a897f] inline-flex items-center gap-1 mt-0.5">
                       <MapPin className="w-3.5 h-3.5 text-[#087f5b]" />
                       {farm.location}
+                      {farm.latitude && farm.longitude ? (
+                        <span className="font-mono text-[10px] ml-1">
+                          ({Number(farm.latitude).toFixed(2)}°, {Number(farm.longitude).toFixed(2)}°)
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-[#e5eee6] text-[#123d2a] font-mono text-[10px] uppercase">
@@ -173,8 +232,13 @@ export default function FarmsPage() {
                     </div>
                   </div>
                   <div className="rounded-xl bg-[#f6f8f4] p-2.5">
-                    <div className="font-mono text-[9px] uppercase text-[#7a897f]">Soil Type</div>
-                    <div className="font-semibold text-[#10291a] mt-0.5 truncate">
+                    <div className="font-mono text-[9px] uppercase text-[#7a897f]">
+                      Auto Soil Type
+                    </div>
+                    <div
+                      className="font-semibold text-[#10291a] mt-0.5 truncate"
+                      title={farm.soil_source || farm.soil_type}
+                    >
                       {farm.soil_type}
                     </div>
                   </div>
@@ -185,9 +249,33 @@ export default function FarmsPage() {
                     </div>
                   </div>
                 </div>
+
+                {(farm.drought_status || farm.soil_source) && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-mono">
+                    {farm.soil_source && (
+                      <span className="px-2 py-0.5 rounded bg-[#f6f8f4] text-[#2c4434] border border-[#10291a]/10">
+                        {farm.soil_source}
+                      </span>
+                    )}
+                    {farm.drought_status && (
+                      <span className="px-2 py-0.5 rounded bg-[#c6f35c]/40 text-[#10291a]">
+                        IDM: {farm.drought_status}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div className="mt-4 pt-3 border-t border-[#10291a]/8 flex items-center justify-end gap-2">
+              <div className="mt-4 pt-3 border-t border-[#10291a]/8 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={syncingId === farm.id}
+                  onClick={() => handleSyncFarm(farm)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#087f5b] hover:bg-[#e5eee6] cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingId === farm.id ? 'animate-spin' : ''}`} />
+                  <span>Sync Live</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setDetailFarm(farm)}
@@ -218,12 +306,12 @@ export default function FarmsPage() {
         </div>
       )}
 
-      {/* Farm Add/Edit Modal */}
+      {/* Farm Add/Edit Modal — Soil Type is auto-fetched from location */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingFarm ? 'Edit Farm Details' : 'Register New Farm'}
-        subtitle="Enter plot dimensions, soil classification, and primary crop"
+        subtitle="Soil type, coordinates, and drought/moisture telemetry are automatically fetched from your location"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
@@ -238,25 +326,88 @@ export default function FarmsPage() {
               type="text"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. GreenValley East Block"
+              placeholder="e.g. Sahyadri Grape & Wheat Plot"
               className="w-full px-3 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
               required
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-medium text-[#2c4434] mb-1">Location</label>
+          <div>
+            <label className="block text-xs font-medium text-[#2c4434] mb-1">
+              Location (City / District, State)
+            </label>
+            <div className="flex gap-2">
               <input
                 type="text"
                 value={form.location}
                 onChange={(e) => setForm({ ...form, location: e.target.value })}
-                placeholder="City, Region"
-                className="w-full px-3 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
+                onBlur={() => handleLookupLocation()}
+                placeholder="e.g. Pune, Maharashtra or Karnal, Haryana"
+                className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
                 required
               />
+              <button
+                type="button"
+                disabled={geoLoading || form.location.trim().length < 3}
+                onClick={() => handleLookupLocation()}
+                className="px-3 py-2 rounded-xl bg-[#e5eee6] text-[#123d2a] text-xs font-medium hover:bg-[#c6f35c] transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                <Globe className={`w-3.5 h-3.5 ${geoLoading ? 'animate-spin' : ''}`} />
+                <span>{geoLoading ? 'Fetching...' : 'Detect Soil'}</span>
+              </button>
             </div>
+          </div>
 
+          {/* Auto-detected Soil & Satellite Preview Box */}
+          <div className="rounded-xl bg-[#e5eee6]/65 border border-[#087f5b]/20 p-3.5 text-xs space-y-1.5">
+            <div className="flex items-center justify-between font-semibold text-[#123d2a]">
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-[#087f5b]" />
+                <span>Location-Detected Soil & Geospatial Telemetry</span>
+              </span>
+              {geoLoading && <span className="font-mono text-[10px] text-[#087f5b]">QUERYING...</span>}
+            </div>
+            {geoPreview ? (
+              <div className="space-y-1 text-[#2c4434]">
+                <div>
+                  <strong>Detected Soil Type:</strong> {geoPreview.soil?.soil_type}{' '}
+                  <span className="text-[11px] text-[#7a897f]">
+                    ({geoPreview.soil?.soil_source})
+                  </span>
+                </div>
+                {geoPreview.location?.latitude && (
+                  <div>
+                    <strong>Coordinates:</strong> {geoPreview.location.latitude}°,{' '}
+                    {geoPreview.location.longitude}°{' '}
+                    {geoPreview.location.resolved_location
+                      ? `(${geoPreview.location.resolved_location})`
+                      : ''}
+                  </div>
+                )}
+                {geoPreview.live_soil?.moisture_pct !== undefined &&
+                  geoPreview.live_soil?.moisture_pct !== null && (
+                    <div>
+                      <strong>Live Root-Zone Soil Moisture:</strong>{' '}
+                      {geoPreview.live_soil.moisture_pct}% ({geoPreview.live_soil.source})
+                    </div>
+                  )}
+                {geoPreview.drought_monitor && (
+                  <div>
+                    <strong>India Drought Monitor:</strong>{' '}
+                    {geoPreview.drought_monitor.drought_category} (CDI:{' '}
+                    {geoPreview.drought_monitor.cdi_value})
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-[#2c4434]">
+                Enter your village, city, or district above — Soil Type will be fetched automatically
+                from ISRIC SoilGrids &amp; ICAR regional datasets without manual input.
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#2c4434] mb-1">
                 Farm Size (Acres)
@@ -270,21 +421,6 @@ export default function FarmsPage() {
                 className="w-full px-3 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
                 required
               />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#2c4434] mb-1">Soil Type</label>
-              <select
-                value={form.soil_type}
-                onChange={(e) => setForm({ ...form, soil_type: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
-              >
-                {SOIL_TYPES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
             </div>
 
             <div>
@@ -311,7 +447,7 @@ export default function FarmsPage() {
               rows={3}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Irrigation manifold, sensor depth, or soil notes..."
+              placeholder="Irrigation manifold, sensor depth, or plot notes..."
               className="w-full px-3 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
             />
           </div>
@@ -329,7 +465,7 @@ export default function FarmsPage() {
               disabled={saving}
               className="px-4 py-2 rounded-xl bg-[#123d2a] text-[#c6f35c] text-sm font-medium hover:bg-[#087f5b] hover:text-white cursor-pointer disabled:opacity-60"
             >
-              {saving ? 'Saving...' : t('actions.save')}
+              {saving ? 'Fetching & Saving...' : t('actions.save')}
             </button>
           </div>
         </form>
@@ -340,16 +476,25 @@ export default function FarmsPage() {
         open={Boolean(detailFarm)}
         onClose={() => setDetailFarm(null)}
         title={detailFarm?.name || 'Farm Details'}
-        subtitle={detailFarm?.location}
+        subtitle={
+          detailFarm
+            ? `${detailFarm.location} (${Number(detailFarm.latitude).toFixed(3)}°, ${Number(
+                detailFarm.longitude
+              ).toFixed(3)}°)`
+            : ''
+        }
       >
         {detailFarm && (
           <div className="space-y-4 text-sm">
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl bg-white border border-[#10291a]/10 p-3">
                 <div className="font-mono text-[10px] uppercase text-[#7a897f] flex items-center gap-1">
-                  <Layers className="w-3 h-3" /> Soil Type
+                  <Layers className="w-3 h-3" /> Auto-Detected Soil Type
                 </div>
                 <div className="font-semibold mt-1">{detailFarm.soil_type}</div>
+                {detailFarm.soil_source && (
+                  <div className="text-[11px] text-[#7a897f] mt-0.5">{detailFarm.soil_source}</div>
+                )}
               </div>
               <div className="rounded-xl bg-white border border-[#10291a]/10 p-3">
                 <div className="font-mono text-[10px] uppercase text-[#7a897f] flex items-center gap-1">
@@ -370,6 +515,25 @@ export default function FarmsPage() {
                 </div>
               </div>
             </div>
+
+            {(detailFarm.clay_pct !== null || detailFarm.drought_status) && (
+              <div className="rounded-xl bg-[#f6f8f4] border border-[#10291a]/10 p-3.5 text-xs space-y-1">
+                {detailFarm.clay_pct !== null && detailFarm.clay_pct !== undefined && (
+                  <div>
+                    <strong>ISRIC SoilGrids Texture (0–5 cm):</strong> Clay {detailFarm.clay_pct}% ·
+                    Sand {detailFarm.sand_pct}% · Silt {detailFarm.silt_pct}%
+                    {detailFarm.soc_g_kg ? ` · SOC ${detailFarm.soc_g_kg} g/kg` : ''}
+                  </div>
+                )}
+                {detailFarm.drought_status && (
+                  <div>
+                    <strong>India Drought Monitor:</strong> {detailFarm.drought_status} (CDI{' '}
+                    {detailFarm.drought_index})
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="rounded-xl bg-white border border-[#10291a]/10 p-4">
               <div className="font-mono text-[10px] uppercase text-[#7a897f] mb-1">
                 Agronomy Notes

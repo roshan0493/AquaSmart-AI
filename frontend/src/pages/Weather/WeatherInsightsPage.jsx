@@ -21,28 +21,36 @@ import {
 import { weatherService } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { DataSourceTag, LoadingCard } from '../../components/common/DataBadge';
+import IndiaLocationSearch from '../../components/common/IndiaLocationSearch';
 
 export default function WeatherInsightsPage() {
-  const { forceDemo, farms, t, formatTemp } = useApp();
-  const [farmId, setFarmId] = useState('');
+  const { forceDemo, farms, t, formatTemp, addToast } = useApp();
+  const [farmId, setFarmId] = useState(() => (farms.length > 0 ? String(farms[0].id) : ''));
+  const [customLocation, setCustomLocation] = useState('');
   const [weather, setWeather] = useState(null);
   const [isDemoRes, setIsDemoRes] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!farmId && farms.length > 0) setFarmId(String(farms[0].id));
-  }, [farms, farmId]);
+    if (!farmId && !customLocation && farms.length > 0) setFarmId(String(farms[0].id));
+  }, [farms, farmId, customLocation]);
 
   const loadWeather = useCallback(async () => {
+    if (!customLocation && !farmId && farms.length > 0) return;
     setLoading(true);
     try {
-      const res = await weatherService.getWeather(farmId ? Number(farmId) : null, forceDemo);
+      const opts = customLocation
+        ? { location: customLocation }
+        : { farmId: farmId ? Number(farmId) : null };
+      const res = await weatherService.getWeather(opts, forceDemo);
       setWeather(res.weather || null);
       setIsDemoRes(Boolean(res.isDemo));
+    } catch {
+      addToast(`Could not find weather for "${customLocation}".`, 'error');
     } finally {
       setLoading(false);
     }
-  }, [farmId, forceDemo]);
+  }, [customLocation, farmId, farms.length, forceDemo, addToast]);
 
   useEffect(() => {
     loadWeather();
@@ -71,18 +79,30 @@ export default function WeatherInsightsPage() {
           <p className="text-sm text-[#7a897f] mt-1">{t('pages.weatherSubtitle')}</p>
         </div>
 
-        <select
-          value={farmId}
-          onChange={(e) => setFarmId(e.target.value)}
-          aria-label="Select farm location"
-          className="px-3.5 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
-        >
-          {farms.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name} · {f.location}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <IndiaLocationSearch
+            activeLocation={customLocation}
+            onSelectLocation={(loc) => setCustomLocation(loc)}
+            onClear={() => setCustomLocation('')}
+          />
+
+          <select
+            value={customLocation ? '' : farmId}
+            onChange={(e) => {
+              setCustomLocation('');
+              setFarmId(e.target.value);
+            }}
+            aria-label="Select farm location"
+            className="px-3.5 py-2 rounded-xl bg-white border border-[#10291a]/15 text-sm"
+          >
+            {customLocation && <option value="">Viewing: {customLocation}</option>}
+            {farms.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name} · {f.location}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Current Weather Cards */}
@@ -195,6 +215,24 @@ export default function WeatherInsightsPage() {
             <p className="mt-2 text-sm text-[#2c4434] leading-relaxed">
               {weather?.irrigation_advisory}
             </p>
+            {(weather?.drought_monitor || weather?.satellite_soil) && (
+              <div className="mt-3 pt-3 border-t border-[#10291a]/10 text-xs text-[#123d2a] space-y-1">
+                {weather?.drought_monitor && (
+                  <div>
+                    <strong>India Drought Monitor:</strong>{' '}
+                    {weather.drought_monitor.drought_category} (CDI{' '}
+                    {weather.drought_monitor.cdi_value} · {weather.drought_monitor.dataset_date})
+                  </div>
+                )}
+                {weather?.satellite_soil && (
+                  <div>
+                    <strong>NASA POWER Satellite Wetness:</strong> Root{' '}
+                    {weather.satellite_soil.root_zone_wetness_pct}% · Surface{' '}
+                    {weather.satellite_soil.surface_wetness_pct}%
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl bg-white border border-[#10291a]/10 p-5">
